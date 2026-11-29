@@ -67,7 +67,7 @@ class LlmEngine(
                 .builder()
                 .setModelPath(modelPath)
                 .setMaxTopK(64)
-                .setMaxTokens(2048)
+                .setMaxTokens(MAX_TOKENS)
                 .build()
         LlmInference.createFromOptions(appContext, options)
     }
@@ -148,6 +148,7 @@ class LlmEngine(
                 ChatTemplate.CHATML ->
                     "<|im_start|>system\n$prefix<|im_end|>\n<|im_start|>user\n" to "$suffix<|im_end|>\n<|im_start|>assistant\n"
             }
+        if (!fitsBudget(wrappedPrefix + suffixTail)) return null
         if (cachedPrefix != wrappedPrefix || baseSession == null) {
             baseSession?.let { runCatching { it.close() } }
             baseSession =
@@ -171,8 +172,9 @@ class LlmEngine(
      * raw engine call has no temperature control and samples at its default,
      * which made classification and pair extraction visibly random.
      */
-    private fun generateOneShot(formatted: String): String? =
-        runCatching {
+    private fun generateOneShot(formatted: String): String? {
+        if (!fitsBudget(formatted)) return null
+        return runCatching {
             val session = LlmInferenceSession.createFromOptions(llm, sessionOptions())
             try {
                 session.addQueryChunk(formatted)
@@ -186,6 +188,26 @@ class LlmEngine(
                 .onFailure { Log.w(AI_TAG, "llm generate FAILED: ${it.message}", it) }
                 .getOrNull()
                 ?.clean()
+    }
+
+    /**
+     * The crash gate: a prompt whose tokens (plus generation headroom) exceed
+     * [MAX_TOKENS] must never reach prefill — overflowing the static KV cache
+     * fails inside MediaPipe's native graph (GATHER_ND out of bounds), and its
+     * JNI layer then aborts the whole process rather than throwing. Refusing
+     * here returns null, which every caller already treats as "model didn't
+     * answer" and degrades gracefully.
+     */
+    private fun fitsBudget(formatted: String): Boolean {
+        // Native tokenizer when available; JSON-heavy prompts run ~3 chars/token,
+        // so the fallback estimate stays pessimistic rather than optimistic.
+        val tokens = runCatching { llm.sizeInTokens(formatted) }.getOrElse { formatted.length / 3 }
+        val fits = tokens + OUTPUT_HEADROOM <= MAX_TOKENS
+        if (!fits) {
+            Log.w(AI_TAG, "llm: prompt ~$tokens tokens + $OUTPUT_HEADROOM headroom exceeds $MAX_TOKENS — refused, not generating")
+        }
+        return fits
+    }
 
     // topK=1 is greedy decoding — the temperature value is then irrelevant,
     // but 0.2 keeps the raw fallback calm too.
@@ -220,5 +242,11 @@ class LlmEngine(
          * the session path can be revisited with correct clone semantics later.
          */
         private const val PREFIX_CACHE = false
+
+        /** Engine KV-cache size: input + output tokens combined. */
+        private const val MAX_TOKENS = 2048
+
+        /** Tokens reserved for the reply when checking a prompt against [MAX_TOKENS]. */
+        private const val OUTPUT_HEADROOM = 256
     }
 }

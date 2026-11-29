@@ -30,11 +30,41 @@ val CAPABILITIES: List<Capability> =
         ),
         Capability("alarm", """{"action":"alarm","hour":<0-23>,"minute":<0-59>}"""),
         Capability("timer", """{"action":"timer","seconds":<int>,"label":"<optional>"}"""),
+        Capability(
+            "flashlight",
+            """{"action":"flashlight","on":true|false}""",
+            listOf(
+                "turn on the flashlight" to """{"action":"flashlight","on":true}""",
+                "torch off" to """{"action":"flashlight","on":false}""",
+            ),
+        ),
         Capability("call", """{"action":"call","number":"<digits>"}"""),
         Capability(
             "setting",
             """{"action":"setting","key":"${ActionRegistry.keyList()}"}""",
             listOf("where can i enable usb debugging" to """{"action":"setting","key":"developer"}"""),
+        ),
+        Capability(
+            "volume",
+            """{"action":"volume","direction":"up|down|mute|unmute|set","percent":<0-100 only with set>,"stream":"media|ring|alarm"}""",
+            listOf(
+                "volume up" to """{"action":"volume","direction":"up"}""",
+                "set media volume to 50%" to """{"action":"volume","direction":"set","percent":50,"stream":"media"}""",
+                "put the phone on vibrate" to """{"action":"volume","direction":"mute"}""",
+            ),
+        ),
+        Capability(
+            "media",
+            """{"action":"media","control":"pause|next|previous"}""",
+            listOf(
+                "pause the music" to """{"action":"media","control":"pause"}""",
+                "next song" to """{"action":"media","control":"next"}""",
+            ),
+        ),
+        Capability(
+            "app_info",
+            """{"action":"app_info","app":"<installed app name>"}""",
+            listOf("app info for whatsapp" to """{"action":"app_info","app":"WhatsApp"}"""),
         ),
         Capability(
             "message",
@@ -69,6 +99,17 @@ val CAPABILITIES: List<Capability> =
             "answer",
             """{"action":"answer","text":"<short answer>"}""",
             listOf("what is 24 times 7" to """{"action":"answer","text":"168"}"""),
+        ),
+        Capability(
+            // The escape hatch: a clear request no capability serves. Without it a
+            // small model substitutes the nearest action instead (the flashlight→alarm
+            // class of bug) — saying "can't" must be a first-class choice.
+            "unsupported",
+            """{"action":"unsupported","what":"<the thing you cannot do>"}""",
+            listOf(
+                "take a screenshot" to """{"action":"unsupported","what":"screenshots"}""",
+                "turn on the tv" to """{"action":"unsupported","what":"controlling your tv"}""",
+            ),
         ),
         Capability(
             "find_apps",

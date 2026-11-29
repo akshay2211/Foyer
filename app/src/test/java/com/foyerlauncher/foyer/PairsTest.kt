@@ -3,6 +3,8 @@ package com.foyerlauncher.foyer
 import com.foyerlauncher.foyer.ai.router.ActionPair
 import com.foyerlauncher.foyer.ai.router.AiIntent
 import com.foyerlauncher.foyer.ai.router.AppIndex
+import com.foyerlauncher.foyer.ai.router.MediaKey
+import com.foyerlauncher.foyer.ai.router.VolumeOp
 import com.foyerlauncher.foyer.ai.router.appScope
 import com.foyerlauncher.foyer.ai.router.parsePairs
 import com.foyerlauncher.foyer.ai.router.planFromPairs
@@ -130,5 +132,61 @@ class PairsTest {
         val msg = plan.single() as AiIntent.Message
         assertEquals("mummy", msg.to)
         assertEquals("hello", msg.text)
+    }
+
+    @Test fun flashlight_verb_maps_to_flashlight_intent() {
+        assertEquals(
+            AiIntent.Flashlight(true),
+            planFromPairs(listOf(ActionPair("flashlight", "on")), index).single(),
+        )
+        assertEquals(
+            AiIntent.Flashlight(false),
+            planFromPairs(listOf(ActionPair("torch", "turn off")), index).single(),
+        )
+    }
+
+    @Test fun setting_pair_naming_the_torch_becomes_flashlight_not_a_dead_setting() {
+        assertEquals(
+            AiIntent.Flashlight(null),
+            planFromPairs(listOf(ActionPair("setting", "flashlight")), index).single(),
+        )
+    }
+
+    @Test fun volume_pair_maps_words_and_percent() {
+        assertEquals(
+            AiIntent.Volume(VolumeOp.UP),
+            planFromPairs(listOf(ActionPair("volume", "up")), index).single(),
+        )
+        assertEquals(
+            AiIntent.Volume(VolumeOp.SET, 50),
+            planFromPairs(listOf(ActionPair("volume", "50%")), index).single(),
+        )
+        assertEquals(
+            AiIntent.Volume(VolumeOp.MUTE),
+            planFromPairs(listOf(ActionPair("volume", "vibrate")), index).single(),
+        )
+        // Direction words win over an embedded number: "up by 10" is a nudge,
+        // not "set to 10%".
+        assertEquals(
+            AiIntent.Volume(VolumeOp.UP),
+            planFromPairs(listOf(ActionPair("volume", "up by 10")), index).single(),
+        )
+    }
+
+    @Test fun setting_pair_with_flash_substring_is_not_hijacked() {
+        // "flash notifications" is a real settings phrase, not the torch; an
+        // unknown settings value empties the plan so the next cycle handles it.
+        assertTrue(planFromPairs(listOf(ActionPair("setting", "flash notifications")), index).isEmpty())
+    }
+
+    @Test fun media_pair_accepts_verb_or_value_forms() {
+        assertEquals(
+            AiIntent.Media(MediaKey.PLAY_PAUSE),
+            planFromPairs(listOf(ActionPair("media", "pause")), index).single(),
+        )
+        assertEquals(
+            AiIntent.Media(MediaKey.NEXT),
+            planFromPairs(listOf(ActionPair("skip", "song")), index).single(),
+        )
     }
 }

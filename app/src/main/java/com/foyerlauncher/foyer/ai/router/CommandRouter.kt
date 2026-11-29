@@ -9,6 +9,7 @@ import android.provider.CalendarContract
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
+import android.view.KeyEvent
 import com.foyerlauncher.foyer.ai.engine.AI_TAG
 import com.foyerlauncher.foyer.data.AppEntry
 import com.foyerlauncher.foyer.data.key
@@ -60,6 +61,36 @@ sealed interface AiIntent {
         val minute: Int,
     ) : AiIntent {
         override val leaving get() = false // set silently via SKIP_UI
+    }
+
+    /** Torch on/off; null means toggle. Driven directly via [Torch], no app hand-off. */
+    data class Flashlight(
+        val on: Boolean?,
+    ) : AiIntent {
+        override val leaving get() = false
+    }
+
+    /** Stream volume via [DeviceControls]; [percent] only with [VolumeOp.SET]. */
+    data class Volume(
+        val op: VolumeOp,
+        val percent: Int? = null,
+        val stream: String = "media",
+    ) : AiIntent {
+        override val leaving get() = false
+    }
+
+    /** Media transport (play/pause, next, previous) via dispatched media keys. */
+    data class Media(
+        val key: MediaKey,
+    ) : AiIntent {
+        override val leaving get() = false
+    }
+
+    /** The system App info page for an installed app. */
+    data class AppInfo(
+        val app: AppEntry,
+    ) : AiIntent {
+        override val leaving get() = true
     }
 
     data class SetTimer(
@@ -153,6 +184,16 @@ sealed interface AiIntent {
         override val leaving get() = false
     }
 
+    /**
+     * The model's escape hatch: the request is clear but no capability serves it
+     * ("take a screenshot"). Saying so beats substituting the nearest action.
+     */
+    data class Unsupported(
+        val what: String,
+    ) : AiIntent {
+        override val leaving get() = false
+    }
+
     /** A question about installed apps ("how many music apps") — answered locally, not by the LLM. */
     data class FindApps(
         val query: String,
@@ -176,6 +217,12 @@ sealed interface AiIntent {
         override val leaving get() = false
     }
 }
+
+/** What a volume command does. */
+enum class VolumeOp { UP, DOWN, MUTE, UNMUTE, SET }
+
+/** Which media key a transport command sends. */
+enum class MediaKey { PLAY_PAUSE, NEXT, PREVIOUS }
 
 /** An ordered list of actions the model wants performed for one command. */
 typealias Plan = List<AiIntent>
@@ -257,6 +304,49 @@ private fun toIntent(
         "timer" -> {
             val s = obj.optInt("seconds", -1)
             if (s in 1..86_400) AiIntent.SetTimer(s, obj.optString("label").trim().ifBlank { null }) else AiIntent.Unknown
+        }
+        "flashlight", "torch" ->
+            // Accept the boolean and the string forms a small model actually emits.
+            AiIntent.Flashlight(
+                on =
+                    when (obj.opt("on")?.toString()?.lowercase()) {
+                        "true", "on", "1" -> true
+                        "false", "off", "0" -> false
+                        else -> null
+                    },
+            )
+        "unsupported" -> AiIntent.Unsupported(obj.optString("what").trim())
+        "volume" -> {
+            val stream =
+                obj
+                    .optString("stream")
+                    .lowercase()
+                    .let { if (it == "ringer") "ring" else it }
+                    .takeIf { it in setOf("media", "ring", "alarm") } ?: "media"
+            when (obj.optString("direction").lowercase()) {
+                "up", "raise", "increase", "louder" -> AiIntent.Volume(VolumeOp.UP, stream = stream)
+                "down", "lower", "decrease", "quieter" -> AiIntent.Volume(VolumeOp.DOWN, stream = stream)
+                "mute", "silent", "vibrate" -> AiIntent.Volume(VolumeOp.MUTE, stream = stream)
+                "unmute", "ring" -> AiIntent.Volume(VolumeOp.UNMUTE, stream = stream)
+                // "set" — and a bare percent with no direction counts as set too.
+                else -> {
+                    val pct = obj.optInt("percent", -1)
+                    if (pct in 0..100) AiIntent.Volume(VolumeOp.SET, pct, stream) else AiIntent.Unknown
+                }
+            }
+        }
+        "media" ->
+            when (obj.optString("control").lowercase()) {
+                "pause", "play", "play_pause", "resume", "toggle" -> AiIntent.Media(MediaKey.PLAY_PAUSE)
+                "next", "skip", "forward" -> AiIntent.Media(MediaKey.NEXT)
+                "previous", "prev", "back", "last" -> AiIntent.Media(MediaKey.PREVIOUS)
+                else -> AiIntent.Unknown
+            }
+        "app_info", "appinfo" -> {
+            val name = obj.optString("app").trim()
+            val r = index.lookup(name)
+            // App info is harmless-visible, so the best match opens directly.
+            if (r.app == null) AiIntent.AppNotFound(name) else AiIntent.AppInfo(r.app)
         }
         "call" ->
             obj
@@ -391,10 +481,61 @@ private fun AiIntent.build(context: Context): Step? =
 
         is AiIntent.Call -> buildCallStep(context, number)
 
+        is AiIntent.Flashlight ->
+            if (!Torch.available(context)) {
+                Step("no flashlight on this device", null, CommandKind.ANSWER, leaving = false, confirm = false) {}
+            } else {
+                // Torch state is read inside the closure, not at build time — isOn()
+                // registers a CameraManager callback (binder IPC), and build() runs
+                // on the main thread.
+                val title =
+                    when (on) {
+                        true -> "flashlight on"
+                        false -> "flashlight off"
+                        null -> "toggle flashlight"
+                    }
+                action(title, "torch", leaving = false) { Torch.set(context, on ?: !Torch.isOn(context)) }
+            }
+
+        is AiIntent.Volume -> {
+            val streamLabel = if (stream == "media") "" else "$stream "
+            when (op) {
+                VolumeOp.UP ->
+                    action("${streamLabel}volume up", "sound", leaving = false) { DeviceControls.adjustVolume(context, stream, up = true) }
+                VolumeOp.DOWN ->
+                    action("${streamLabel}volume down", "sound", leaving = false) { DeviceControls.adjustVolume(context, stream, up = false) }
+                VolumeOp.MUTE ->
+                    action("silent (vibrate)", "sound", leaving = false) { DeviceControls.setMuted(context, true) }
+                VolumeOp.UNMUTE ->
+                    action("sound back on", "sound", leaving = false) { DeviceControls.setMuted(context, false) }
+                VolumeOp.SET ->
+                    action("${streamLabel}volume ${percent ?: 50}%", "sound", leaving = false) {
+                        DeviceControls.setVolumePercent(context, stream, percent ?: 50)
+                    }
+            }
+        }
+
+        is AiIntent.Media ->
+            when (key) {
+                MediaKey.PLAY_PAUSE ->
+                    action("play / pause", "media", leaving = false) { DeviceControls.mediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }
+                MediaKey.NEXT ->
+                    action("next track", "media", leaving = false) { DeviceControls.mediaKey(context, KeyEvent.KEYCODE_MEDIA_NEXT) }
+                MediaKey.PREVIOUS ->
+                    action("previous track", "media", leaving = false) { DeviceControls.mediaKey(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
+            }
+
+        is AiIntent.AppInfo ->
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}"))
+                .validated(context)
+                ?.let { i -> action("app info: ${app.label.lowercase()}", "settings", leaving = true) { startNewTask(context, i) } }
+
         is AiIntent.OpenSetting -> {
-            // Prefer the specific screen; if the OEM/version doesn't expose it, fall
-            // back to the root Settings screen rather than failing silently (§7).
-            val specific = settingAction(key)?.let { Intent(it) }?.validated(context)
+            // Prefer the inline panel (API 29+ toggle sheet), then the specific
+            // screen; if the OEM/version exposes neither, fall back to the root
+            // Settings screen rather than failing silently (§7).
+            val panel = panelAction(key)?.let { Intent(it) }?.validated(context)
+            val specific = panel ?: settingAction(key)?.let { Intent(it) }?.validated(context)
             val intent = specific ?: Intent(Settings.ACTION_SETTINGS).validated(context)
             intent?.let { i -> action(settingLabel(key), "settings", leaving = true) { startNewTask(context, i) } }
         }
@@ -447,6 +588,15 @@ private fun AiIntent.build(context: Context): Step? =
         is AiIntent.Answer -> Step(text, null, CommandKind.ANSWER, leaving = false, confirm = false) {}
 
         is AiIntent.AppNotFound -> Step("can't find $name on your phone", null, CommandKind.ANSWER, leaving = false, confirm = false) {}
+
+        is AiIntent.Unsupported ->
+            Step(
+                if (what.isBlank()) "i can't do that on this phone yet" else "i can't do ${what.lowercase()} yet",
+                null,
+                CommandKind.ANSWER,
+                leaving = false,
+                confirm = false,
+            ) {}
 
         // Normally rewritten to an Answer or ShowApps by the Assistant (which holds the app list); null is a safe no-op.
         is AiIntent.FindApps -> null
@@ -772,12 +922,47 @@ private fun settingAction(key: String): String? =
         "sound", "volume" -> Settings.ACTION_SOUND_SETTINGS
         "location", "gps" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
         "data" -> Settings.ACTION_DATA_USAGE_SETTINGS
+        "security" -> Settings.ACTION_SECURITY_SETTINGS
+        "privacy" -> Settings.ACTION_PRIVACY_SETTINGS
+        "storage" -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
+        "date" -> Settings.ACTION_DATE_SETTINGS
+        "locale" -> Settings.ACTION_LOCALE_SETTINGS
+        "input" -> Settings.ACTION_INPUT_METHOD_SETTINGS
+        "default_apps" -> Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS
+        "about" -> Settings.ACTION_DEVICE_INFO_SETTINGS
+        "nfc" -> Settings.ACTION_NFC_SETTINGS
+        "vpn" -> Settings.ACTION_VPN_SETTINGS
+        "cast" -> Settings.ACTION_CAST_SETTINGS
         else -> null
+    }
+
+/**
+ * The inline Settings.Panel sheet (API 29+) for keys that have one — a real
+ * toggle floating over the launcher instead of a trip into the Settings app.
+ * [AiIntent.OpenSetting] prefers this; validated() still gates OEM absences.
+ * Only keys whose panel covers the named screen's job qualify: "sound" and
+ * "data" stay full screens, because the volume/internet panels would hide the
+ * ringtones and data-usage controls those names promise.
+ */
+private fun panelAction(key: String): String? =
+    if (android.os.Build.VERSION.SDK_INT >= 29) {
+        when (key) {
+            "wifi", "wi-fi" -> Settings.Panel.ACTION_WIFI
+            "nfc" -> Settings.Panel.ACTION_NFC
+            else -> null
+        }
+    } else {
+        null
     }
 
 private fun settingLabel(key: String): String =
     when (key) {
         "root" -> "settings"
         "developer" -> "developer options"
+        "date" -> "date & time settings"
+        "locale" -> "language settings"
+        "input" -> "keyboard settings"
+        "default_apps" -> "default apps"
+        "about" -> "about phone"
         else -> "$key settings"
     }

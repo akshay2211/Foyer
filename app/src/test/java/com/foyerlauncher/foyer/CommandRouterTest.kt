@@ -3,6 +3,8 @@ package com.foyerlauncher.foyer
 import com.foyerlauncher.foyer.ai.router.AiIntent
 import com.foyerlauncher.foyer.ai.router.AppIndex
 import com.foyerlauncher.foyer.ai.router.CAPABILITIES
+import com.foyerlauncher.foyer.ai.router.MediaKey
+import com.foyerlauncher.foyer.ai.router.VolumeOp
 import com.foyerlauncher.foyer.ai.router.parseIntent
 import com.foyerlauncher.foyer.ai.router.parsePlan
 import com.foyerlauncher.foyer.data.AppEntry
@@ -77,6 +79,49 @@ class CommandRouterTest {
     @Test fun timer_rejects_nonpositive_and_over_a_day() {
         assertTrue(parsePlan("""{"action":"timer","seconds":0}""", index).isEmpty())
         assertTrue(parsePlan("""{"action":"timer","seconds":100000}""", index).isEmpty())
+    }
+
+    @Test fun parses_flashlight_boolean_and_string_forms() {
+        assertEquals(AiIntent.Flashlight(true), parsePlan("""{"action":"flashlight","on":true}""", index).single())
+        assertEquals(AiIntent.Flashlight(false), parsePlan("""{"action":"torch","on":"off"}""", index).single())
+        assertEquals(AiIntent.Flashlight(null), parsePlan("""{"action":"flashlight"}""", index).single())
+    }
+
+    @Test fun parses_volume_directions_and_set_percent() {
+        assertEquals(
+            AiIntent.Volume(VolumeOp.UP),
+            parsePlan("""{"action":"volume","direction":"up"}""", index).single(),
+        )
+        assertEquals(
+            AiIntent.Volume(VolumeOp.SET, 50, "media"),
+            parsePlan("""{"action":"volume","direction":"set","percent":50,"stream":"media"}""", index).single(),
+        )
+        // "ringer" normalizes to ring; an out-of-range percent is rejected.
+        assertEquals(
+            AiIntent.Volume(VolumeOp.MUTE, stream = "ring"),
+            parsePlan("""{"action":"volume","direction":"mute","stream":"ringer"}""", index).single(),
+        )
+        assertTrue(parsePlan("""{"action":"volume","direction":"set","percent":150}""", index).isEmpty())
+    }
+
+    @Test fun parses_media_transport_synonyms() {
+        assertEquals(AiIntent.Media(MediaKey.PLAY_PAUSE), parsePlan("""{"action":"media","control":"pause"}""", index).single())
+        assertEquals(AiIntent.Media(MediaKey.NEXT), parsePlan("""{"action":"media","control":"skip"}""", index).single())
+        assertEquals(AiIntent.Media(MediaKey.PREVIOUS), parsePlan("""{"action":"media","control":"prev"}""", index).single())
+        assertTrue(parsePlan("""{"action":"media","control":"rewind to the start"}""", index).isEmpty())
+    }
+
+    @Test fun parses_app_info_against_installed_apps() {
+        val info = parsePlan("""{"action":"app_info","app":"spotify"}""", index).single() as AiIntent.AppInfo
+        assertEquals("Spotify", info.app.label)
+        assertTrue(parsePlan("""{"action":"app_info","app":"flurble"}""", index).single() is AiIntent.AppNotFound)
+    }
+
+    @Test fun parses_unsupported_escape_hatch() {
+        assertEquals(
+            AiIntent.Unsupported("screenshots"),
+            parsePlan("""{"action":"unsupported","what":"screenshots"}""", index).single(),
+        )
     }
 
     @Test fun call_keeps_digits_and_plus_and_requires_three_digits() {

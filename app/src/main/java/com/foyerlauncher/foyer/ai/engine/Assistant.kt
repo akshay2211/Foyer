@@ -19,6 +19,7 @@ import com.foyerlauncher.foyer.ai.router.fewShotBlock
 import com.foyerlauncher.foyer.ai.router.parsePairs
 import com.foyerlauncher.foyer.ai.router.parsePlan
 import com.foyerlauncher.foyer.ai.router.planFromPairs
+import com.foyerlauncher.foyer.ai.router.vetPlan
 import com.foyerlauncher.foyer.data.AppEntry
 import com.foyerlauncher.foyer.data.LauncherStore
 
@@ -86,6 +87,10 @@ private val DECIDE_PREFIX: String by lazy {
         appendLine("For \"message\"/\"email\" you compose the text yourself. When opening an app, use one of the installed names listed below.")
         appendLine("To send a message in an app, use ONE \"message\" action (it opens the app itself); do NOT emit \"open_app\" too.")
         appendLine("A question asking for information (what/how/why/who) maps to \"answer\" with a short answer you compose — never \"navigate\" or \"web\" for a fact you know.")
+        appendLine(
+            "If the command asks for something NO listed action can do, use \"unsupported\" — " +
+                "NEVER substitute a different action (a flashlight request is never an alarm).",
+        )
         appendLine()
         appendLine("Examples:")
         appendLine(STABLE_FEWSHOTS)
@@ -101,6 +106,10 @@ private val CONVERSE_PREFIX: String by lazy {
         appendLine(STABLE_ACTIONS)
         appendLine("Otherwise (a question, fact, or chit-chat) reply with ONE short plain sentence.")
         appendLine("Never invent new JSON actions. Never write \"User:\" or extra turns. Answer only the last line.")
+        appendLine(
+            "If an action is asked for that none of the listed actions can do, use \"unsupported\" — " +
+                "NEVER substitute a different action.",
+        )
         appendLine("For \"message\"/\"email\" you compose the text. When opening an app, use one of the installed names below.")
         appendLine("To send a message in an app, use ONE \"message\" action (it opens the app itself); do NOT emit \"open_app\" too.")
         appendLine()
@@ -185,7 +194,8 @@ private val PAIRS_PREFIX: String by lazy {
     buildString {
         appendLine("Break the phone command into action/value pairs. Output ONLY a JSON array, no prose.")
         appendLine("""Each pair is {"action":"<verb>","value":"<target>"}; message/email pairs also carry "text".""")
-        appendLine("Verbs: open, message, call, email, play, navigate, setting, alarm, timer, web, note.")
+        appendLine("Verbs: open, message, call, email, play, navigate, setting, alarm, timer, web, note, flashlight, volume, media.")
+        appendLine("""If no verb fits, output [] — never force the nearest verb.""")
         appendLine("""If an app is named anywhere, the whole command belongs to that app — emit {"action":"open","value":"<app>"} as the FIRST pair.""")
         appendLine("Copy names, apps and message text VERBATIM from the user's input — never reuse words from the examples.")
         appendLine()
@@ -195,6 +205,9 @@ private val PAIRS_PREFIX: String by lazy {
         appendLine(""""turn on wifi and open spotify" -> [{"action":"setting","value":"wifi"},{"action":"open","value":"spotify"}]""")
         appendLine(""""call dad" -> [{"action":"call","value":"dad"}]""")
         appendLine(""""set an alarm for 7 am" -> [{"action":"alarm","value":"7:00 am"}]""")
+        appendLine(""""turn on the torch" -> [{"action":"flashlight","value":"on"}]""")
+        appendLine(""""turn the volume up" -> [{"action":"volume","value":"up"}]""")
+        appendLine(""""pause the music" -> [{"action":"media","value":"pause"}]""")
         appendLine(""""play jazz on spotify" -> [{"action":"open","value":"spotify"},{"action":"play","value":"jazz"}]""")
     }
 }
@@ -245,6 +258,22 @@ private val SETTINGS_HINTS =
         "mobile",
         "enable",
         "disable",
+        "security",
+        "privacy",
+        "permission",
+        "permissions",
+        "storage",
+        "language",
+        "languages",
+        "keyboard",
+        "input",
+        "date",
+        "about",
+        "default",
+        "nfc",
+        "vpn",
+        "cast",
+        "mirroring",
     )
 
 /**
@@ -253,7 +282,7 @@ private val SETTINGS_HINTS =
  */
 private fun settingsBlock(query: String): String? =
     if (query.lowercase().split(Regex("[^a-z0-9]+")).any { it in SETTINGS_HINTS }) {
-        "For a settings request, use \"setting\" with the closest key below:\n" + ActionRegistry.promptReference()
+        "For a settings request, use \"setting\" with the closest key below:\n" + ActionRegistry.promptReference(query)
     } else {
         null
     }
@@ -358,7 +387,7 @@ class Assistant(
         if (kind == InputKind.QUESTION) {
             val reply = timedGenerate(generateFn, ANSWER_PREFIX, "\"$text\" -> ").orEmpty()
             Log.d(AI_TAG, "answer reply='$reply'")
-            val answerPlan = resolveInventory(parsePlan(reply, index), apps)
+            val answerPlan = resolveInventory(parsePlan(reply, index), apps, text)
             if (answerPlan.isNotEmpty()) return answerPlan
             val clean = sanitizeReply(reply)
             if (clean.isNotBlank() && !clean.trimStart().startsWith("{")) {
@@ -371,13 +400,13 @@ class Assistant(
         if (scope != null) Log.i(AI_TAG, "scope: app=${scope.app.label} rest=\"${scope.cleaned}\"")
         val pairs = extractPairs(generateFn, scope?.cleaned ?: text)
         if (pairs.isNotEmpty()) {
-            val pairPlan = resolveInventory(planFromPairs(pairs, index, scope?.app), apps)
+            val pairPlan = resolveInventory(planFromPairs(pairs, index, scope?.app), apps, text)
             Log.i(AI_TAG, "pairs: ${pairs.joinToString(", ")} -> ${pairPlan.ifEmpty { "unmappable, falling back" }}")
             if (pairPlan.isNotEmpty()) return pairPlan
         } else {
             Log.i(AI_TAG, "pairs: none parsed, falling back")
         }
-        return resolveInventory(decideIntent(generateFn, text, index), apps)
+        return resolveInventory(decideIntent(generateFn, text, index), apps, text)
     }
 
     /** Multi-turn conversation: the model can chat, answer, ask, or emit a plan. */
@@ -398,7 +427,7 @@ class Assistant(
 
         // 1. Tier-0 resolver — no model call. Inventory questions are answered locally here.
         fastRoute(text, index)?.let {
-            val plan = resolveInventory(it, apps)
+            val plan = resolveInventory(it, apps, text)
             Log.i(AI_TAG, "judge: ACTION (deterministic, no model) \"$text\" -> $plan")
             return turnFromPlan(text, plan)
         }
@@ -443,7 +472,7 @@ class Assistant(
         Log.d(AI_TAG, "answer reply='$reply'")
 
         // The judge can be wrong — honour a plan if the model emitted one anyway.
-        val plan = resolveInventory(parsePlan(reply, index), apps)
+        val plan = resolveInventory(parsePlan(reply, index), apps, text)
         if (plan.isNotEmpty()) {
             Log.i(AI_TAG, "act: judge said QUESTION but the reply was a plan -> $plan")
             return turnFromPlan(text, plan)
@@ -466,7 +495,7 @@ class Assistant(
         // Cycle 2 — the model names action→value pairs; the launcher maps them.
         val pairs = extractPairs(generateFn, scope?.cleaned ?: text)
         if (pairs.isNotEmpty()) {
-            val pairPlan = resolveInventory(planFromPairs(pairs, index, scope?.app), apps)
+            val pairPlan = resolveInventory(planFromPairs(pairs, index, scope?.app), apps, text)
             Log.i(AI_TAG, "pairs: ${pairs.joinToString(", ")} -> ${pairPlan.ifEmpty { "unmappable, falling back" }}")
             if (pairPlan.isNotEmpty()) return turnFromPlan(text, pairPlan)
         } else {
@@ -474,7 +503,7 @@ class Assistant(
         }
 
         // Cycle 3 — the full decide prompt.
-        val plan = resolveInventory(decideIntent(generateFn, text, index), apps)
+        val plan = resolveInventory(decideIntent(generateFn, text, index), apps, text)
         if (plan.isNotEmpty()) {
             Log.i(AI_TAG, "act: $plan")
             return turnFromPlan(text, plan)
@@ -485,7 +514,7 @@ class Assistant(
         Log.d(AI_TAG, "route=SEMANTIC_FALLBACK llm=true promptChars=${CONVERSE_PREFIX.length + suffix.length}")
         val reply = timedGenerate(generateFn, CONVERSE_PREFIX, suffix).orEmpty()
         Log.d(AI_TAG, "converse reply='$reply'")
-        val fallbackPlan = resolveInventory(parsePlan(reply, index), apps)
+        val fallbackPlan = resolveInventory(parsePlan(reply, index), apps, text)
         if (fallbackPlan.isNotEmpty()) return turnFromPlan(text, fallbackPlan)
         return sayFrom(text, reply)
     }
@@ -583,11 +612,19 @@ class Assistant(
         }
     }
 
-    /** Resolves every [AiIntent.FindApps] in a plan against the real app list. */
+    /**
+     * The single post-processing chokepoint every plan passes through, whatever
+     * cycle produced it: the grounding gate first ([vetPlan] — a side-effect
+     * step must be anchored in the user's own words), then [AiIntent.FindApps]
+     * resolution against the real app list. Tier-0 plans vet trivially (their
+     * regexes contain the anchor words), so routing them through costs nothing
+     * — and no future call site can forget the gate.
+     */
     private suspend fun resolveInventory(
         plan: Plan,
         apps: List<AppEntry>,
-    ): Plan = plan.map { if (it is AiIntent.FindApps) resolveFindApps(it.query, apps) else it }
+        query: String,
+    ): Plan = vetPlan(plan, query).map { if (it is AiIntent.FindApps) resolveFindApps(it.query, apps) else it }
 
     /**
      * Turns a find-apps query into a concrete result. A category or keyword

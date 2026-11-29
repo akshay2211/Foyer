@@ -157,8 +157,21 @@ fun planFromPairs(
                 plan += AiIntent.CreateNote(body)
             }
             "setting" -> {
-                plan += AiIntent.OpenSetting(ActionRegistry.settingKey(p.value) ?: return emptyList())
+                // The model files the torch under "setting" at times — it's a device
+                // control, not a settings screen. Whole-word match only, so a real
+                // settings phrase like "flash notifications" is not hijacked.
+                val v = p.value.lowercase()
+                plan +=
+                    if (TORCH_WORD.containsMatchIn(v)) {
+                        AiIntent.Flashlight(flashValue(v))
+                    } else {
+                        AiIntent.OpenSetting(ActionRegistry.settingKey(p.value) ?: return emptyList())
+                    }
             }
+            "flashlight", "torch" -> plan += AiIntent.Flashlight(flashValue(p.value.lowercase()))
+            "volume" -> plan += volumeFromValue(p.value) ?: return emptyList()
+            "media", "pause", "resume", "next", "skip", "previous" ->
+                plan += mediaFromPair(p.action, p.value) ?: return emptyList()
             "alarm" -> plan += parseAlarmValue(p.value) ?: return emptyList()
             "timer" -> plan += parseTimerValue(p.value) ?: return emptyList()
             else -> return emptyList()
@@ -175,6 +188,49 @@ fun planFromPairs(
 }
 
 private val PHONE_APP_WORDS = setOf("phone", "dialer", "the phone", "phone app")
+
+private val TORCH_WORD = Regex("\\bflash\\s?light\\b|\\btorch\\b")
+
+/**
+ * A volume pair's value: direction words first — "up by 10" is a relative
+ * nudge, not "set to 10%" — and only a plain number falls through to SET.
+ */
+private fun volumeFromValue(value: String): AiIntent? {
+    val v = value.lowercase()
+    when {
+        "unmute" in v || "sound on" in v -> return AiIntent.Volume(VolumeOp.UNMUTE)
+        "mute" in v || "vibrate" in v || "silent" in v -> return AiIntent.Volume(VolumeOp.MUTE)
+        "up" in v || "raise" in v || "increase" in v || "loud" in v -> return AiIntent.Volume(VolumeOp.UP)
+        "down" in v || "lower" in v || "decrease" in v || "quiet" in v -> return AiIntent.Volume(VolumeOp.DOWN)
+    }
+    Regex("(\\d{1,3})").find(v)?.let { m ->
+        val pct = m.groupValues[1].toInt()
+        return if (pct in 0..100) AiIntent.Volume(VolumeOp.SET, pct) else null
+    }
+    return null
+}
+
+/** The model names transport either as the verb or the value — accept both. */
+private fun mediaFromPair(
+    action: String,
+    value: String,
+): AiIntent? {
+    val v = "$action $value".lowercase()
+    return when {
+        "next" in v || "skip" in v || "forward" in v -> AiIntent.Media(MediaKey.NEXT)
+        "prev" in v || "last" in v || "back" in v -> AiIntent.Media(MediaKey.PREVIOUS)
+        "pause" in v || "resume" in v || "play" in v || "stop" in v -> AiIntent.Media(MediaKey.PLAY_PAUSE)
+        else -> null
+    }
+}
+
+/** "on"/"off" (also as part of "turn on" etc.) to a torch state; anything else toggles. */
+private fun flashValue(v: String): Boolean? =
+    when {
+        Regex("\\bon\\b|\\btrue\\b|enable|start").containsMatchIn(v) -> true
+        Regex("\\boff\\b|\\bfalse\\b|disable|stop").containsMatchIn(v) -> false
+        else -> null
+    }
 
 private fun parseAlarmValue(value: String): AiIntent? {
     val v = value.lowercase()

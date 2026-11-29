@@ -128,6 +128,7 @@ import androidx.compose.ui.unit.sp
 import com.foyerlauncher.foyer.LimitNudgeReceiver
 import com.foyerlauncher.foyer.R
 import com.foyerlauncher.foyer.ai.engine.rememberAssistant
+import com.foyerlauncher.foyer.ai.router.ActionRegistry
 import com.foyerlauncher.foyer.ai.router.AiIntent
 import com.foyerlauncher.foyer.ai.router.Command
 import com.foyerlauncher.foyer.ai.router.CommandKind
@@ -1350,6 +1351,23 @@ private fun DrawerPage(
         } else {
             emptyList()
         }
+    // System settings that match the query — the same ActionRegistry the AI
+    // assistant routes on, so every action added there appears here for free.
+    // Each action is matched on its best alias ("usb" finds "usb debugging").
+    val settingHits =
+        if (searching) {
+            ActionRegistry.ACTIONS
+                .mapNotNull { a ->
+                    a.aliases
+                        .mapNotNull { alias -> matchLabel(alias, q)?.let { alias to it } }
+                        .minByOrNull { it.second.rank }
+                        ?.let { (alias, m) -> Triple(a, alias, m.rank) }
+                }.sortedBy { it.third }
+                .take(3)
+                .map { it.first to it.second } // rank was only for ordering
+        } else {
+            emptyList()
+        }
     val frequent =
         if (!searching) {
             browse
@@ -1574,6 +1592,12 @@ private fun DrawerPage(
                         items(searchResults, key = { "s/" + it.key }) { app ->
                             AppRow(app, onLaunch, onLongPress, "s/", menuAnchor, highlightQuery = q)
                         }
+                        items(settingHits, key = { "set/" + it.first.id }) { (def, alias) ->
+                            SettingRow(alias, highlightQuery = q) {
+                                focusManager.clearFocus()
+                                AiIntent.OpenSetting(def.id).toCommand(context).run()
+                            }
+                        }
                         item(key = "web") {
                             FallbackRow("search web for “$q”") {
                                 focusManager.clearFocus()
@@ -1738,6 +1762,46 @@ private fun AppRow(
             modifier = Modifier.sharedLabel(anchor, visible = menuAnchor != anchor),
             // Hidden apps show ghosted; distracting apps show dimmed (see rowColor).
             style = TextStyle(color = rowColor, fontSize = 19.sp, fontFamily = ff),
+        )
+    }
+}
+
+/**
+ * A system-settings hit in the drawer search — same text treatment as [AppRow]
+ * (query letters light up in accent) with a muted "· settings" marker so it
+ * reads apart from an installed app. Tapping runs the same executor the AI
+ * assistant uses for the action.
+ */
+@Composable
+private fun SettingRow(
+    label: String,
+    highlightQuery: String,
+    onClick: () -> Unit,
+) {
+    val palette = LocalPalette.current
+    val ff = LocalFontFamily.current
+    val match = if (highlightQuery.isNotEmpty()) matchLabel(label, highlightQuery) else null
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClickLabel = "open") { onClick() }
+            .padding(vertical = 11.dp),
+    ) {
+        BasicText(
+            text =
+                buildAnnotatedString {
+                    append(label)
+                    if (match != null) {
+                        addStyle(SpanStyle(color = palette.muted), 0, label.length)
+                        match.ranges.forEach { r ->
+                            addStyle(SpanStyle(color = palette.accent), r.first, r.last + 1)
+                        }
+                    }
+                    withStyle(SpanStyle(color = palette.muted, fontSize = 13.sp)) { append("  · settings") }
+                },
+            style = TextStyle(color = palette.text, fontSize = 19.sp, fontFamily = ff),
         )
     }
 }

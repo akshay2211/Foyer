@@ -5,8 +5,10 @@ import com.foyerlauncher.foyer.ai.router.ActionRegistry
 import com.foyerlauncher.foyer.ai.router.AiIntent
 import com.foyerlauncher.foyer.ai.router.AppCatalog
 import com.foyerlauncher.foyer.ai.router.AppIndex
+import com.foyerlauncher.foyer.ai.router.MediaKey
 import com.foyerlauncher.foyer.ai.router.Normalizer
 import com.foyerlauncher.foyer.ai.router.ResolverConfig
+import com.foyerlauncher.foyer.ai.router.VolumeOp
 import com.foyerlauncher.foyer.ai.router.allowedActionsBlock
 import com.foyerlauncher.foyer.ai.router.fastRoute
 import com.foyerlauncher.foyer.data.AppEntry
@@ -174,6 +176,69 @@ class ResolverTest {
         assertTrue(schema.contains("developer"))
         assertTrue(schema.contains("accessibility"))
         assertTrue(ActionRegistry.promptReference().contains("usb debugging"))
+    }
+
+    @Test fun route_flashlight_is_deterministic() {
+        assertEquals(AiIntent.Flashlight(true), fastRoute("turn on flashlight", index)!!.single())
+        assertEquals(AiIntent.Flashlight(true), fastRoute("turn on the flash light", index)!!.single())
+        assertEquals(AiIntent.Flashlight(true), fastRoute("enable torch", index)!!.single())
+        assertEquals(AiIntent.Flashlight(false), fastRoute("torch off", index)!!.single())
+        assertEquals(AiIntent.Flashlight(false), fastRoute("switch off the torch", index)!!.single())
+        assertEquals(AiIntent.Flashlight(null), fastRoute("flashlight", index)!!.single())
+        assertEquals(AiIntent.Flashlight(null), fastRoute("toggle torch", index)!!.single())
+    }
+
+    @Test fun route_settings_alias_with_and_beats_compound_bail() {
+        // Pixel's own menu name contains "and"/"&" — one screen, not two clauses.
+        assertEquals("display", (fastRoute("open display and touch", index)!!.single() as AiIntent.OpenSetting).key)
+        assertEquals("display", (fastRoute("display & touch", index)!!.single() as AiIntent.OpenSetting).key)
+        // A genuine compound still falls through to the model.
+        assertNull(fastRoute("turn on wifi and open spotify", index))
+    }
+
+    @Test fun prompt_reference_filters_to_query_relevant_actions() {
+        val filtered = ActionRegistry.promptReference("open display and touch")
+        assertTrue(filtered.contains("display"))
+        assertTrue(!filtered.contains("vpn"))
+        // No overlap at all falls back to the full list.
+        assertTrue(ActionRegistry.promptReference("xyzzy").contains("vpn"))
+        // Zero-arg keeps the full list (prompt-generation call sites without a query).
+        assertTrue(ActionRegistry.promptReference().contains("vpn"))
+    }
+
+    @Test fun route_volume_is_deterministic() {
+        assertEquals(AiIntent.Volume(VolumeOp.UP), fastRoute("volume up", index)!!.single())
+        assertEquals(AiIntent.Volume(VolumeOp.UP), fastRoute("turn up the volume", index)!!.single())
+        assertEquals(AiIntent.Volume(VolumeOp.DOWN), fastRoute("turn the volume down", index)!!.single())
+        assertEquals(AiIntent.Volume(VolumeOp.DOWN), fastRoute("quieter", index)!!.single())
+        assertEquals(AiIntent.Volume(VolumeOp.SET, 50, "media"), fastRoute("set volume to 50", index)!!.single())
+        assertEquals(AiIntent.Volume(VolumeOp.SET, 30, "ring"), fastRoute("ring volume 30%", index)!!.single())
+        assertEquals(AiIntent.Volume(VolumeOp.MUTE), fastRoute("mute", index)!!.single())
+        assertEquals(AiIntent.Volume(VolumeOp.MUTE), fastRoute("put the phone on vibrate", index)!!.single())
+        assertEquals(AiIntent.Volume(VolumeOp.UNMUTE), fastRoute("unmute", index)!!.single())
+    }
+
+    @Test fun route_media_transport_is_deterministic() {
+        assertEquals(AiIntent.Media(MediaKey.PLAY_PAUSE), fastRoute("pause", index)!!.single())
+        assertEquals(AiIntent.Media(MediaKey.PLAY_PAUSE), fastRoute("pause the music", index)!!.single())
+        assertEquals(AiIntent.Media(MediaKey.PLAY_PAUSE), fastRoute("stop the music", index)!!.single())
+        assertEquals(AiIntent.Media(MediaKey.NEXT), fastRoute("next song", index)!!.single())
+        assertEquals(AiIntent.Media(MediaKey.NEXT), fastRoute("skip", index)!!.single())
+        assertEquals(AiIntent.Media(MediaKey.PREVIOUS), fastRoute("previous track", index)!!.single())
+        // Bare "next"/"stop" stay ambiguous — they fall through to the model.
+        assertNull(fastRoute("next", index))
+        assertNull(fastRoute("stop", index))
+        // "play music" must reach the model's "play" capability (opens the app);
+        // a bare media key with no active session would be a silent no-op.
+        assertNull(fastRoute("play music", index))
+    }
+
+    @Test fun route_app_info_resolves_on_device() {
+        assertEquals("Spotify", (fastRoute("app info for spotify", index)!!.single() as AiIntent.AppInfo).app.label)
+        assertEquals("Spotify", (fastRoute("app info spotify", index)!!.single() as AiIntent.AppInfo).app.label)
+        assertTrue(fastRoute("app info for flurble", index)!!.single() is AiIntent.AppNotFound)
+        // Truncated input must not backtrack the connector into the app name.
+        assertNull(fastRoute("app info for", index))
     }
 
     @Test fun route_ambiguous_open_is_not_confident() {
