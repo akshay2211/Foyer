@@ -22,40 +22,72 @@ nothing.
 
 ## Features
 
-- **Text-first home** — up to 10 favorites plus two corner shortcuts; the
-  full app list is one swipe away, with a configurable alphabetical fast
-  scroll.
-- **On-device assistant** — voice ("ask me") or the typed command bar. Obvious
-  commands are resolved instantly by deterministic code; everything else goes
-  to a local LLM that returns a structured action which plain code executes.
-  Multi-turn conversation, disambiguation ("did you mean…?"), and app
-  inventory answers from the local index.
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <a href="marketing/out/play/01-home.png"><img src="marketing/out/play/01-home.png" alt="Home screen: a thin clock, today's screen time, and a plain-text list of favourite apps"/></a>
+      <br/><b>Text-first home</b><br/>
+      <sub>A thin clock, up to 10 favourites and two corner shortcuts — no icon grid, no widgets, no noise.</sub>
+    </td>
+    <td width="50%" align="center">
+      <a href="marketing/out/play/02-say.png"><img src="marketing/out/play/02-say.png" alt="The assistant: you type 'turn on wifi and open spotify' and Foyer runs both steps"/></a>
+      <br/><b>On-device assistant</b><br/>
+      <sub>Voice or typed — "turn on wifi and open spotify" just happens. Obvious commands resolve instantly in deterministic code; the rest goes to a local LLM. Nothing ever leaves the phone.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <a href="marketing/out/play/03-drawer.png"><img src="marketing/out/play/03-drawer.png" alt="App drawer: text search matching 'in' with an a-to-z fast-scroll rail"/></a>
+      <br/><b>Search, not scroll</b><br/>
+      <sub>The full app list is one swipe away — fuzzy search, user-taught aliases, and a configurable A-to-Z fast-scroll rail.</sub>
+    </td>
+    <td align="center">
+      <a href="marketing/out/play/04-edit.png"><img src="marketing/out/play/04-edit.png" alt="Home edit mode: the clock and favourites blocks on a dotted grid with resize handles and grid-size chips"/></a>
+      <br/><b>Arranged your way</b><br/>
+      <sub>Long-press for Pixel-style edit mode — move and resize the clock and favourites on a grid, in three densities.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <a href="marketing/out/play/05-wallpaper.png"><img src="marketing/out/play/05-wallpaper.png" alt="Theme from wallpaper: a photo, the switch turned on, and the two colours pulled from it"/></a>
+      <br/><b>Themed from your photos</b><br/>
+      <sub>Add a wallpaper picked privately — no storage permission — and optionally let Foyer theme itself from that photo's own colours.</sub>
+    </td>
+    <td align="center">
+      <a href="marketing/out/play/06-clocks.png"><img src="marketing/out/play/06-clocks.png" alt="The four clock styles: digital, bold, rotating dial, and plain hands"/></a>
+      <br/><b>Four clocks</b><br/>
+      <sub>Digital, bold, a rotating dial, or plain hands — all previewed live as you choose.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <a href="marketing/out/play/07-appearance.png"><img src="marketing/out/play/07-appearance.png" alt="Appearance settings: accent swatches, three fonts, and background tones"/></a>
+      <br/><b>Make it yours</b><br/>
+      <sub>Accent swatches, three fonts, and curated background tones.</sub>
+    </td>
+    <td align="center">
+      <a href="marketing/out/play/08-light.png"><img src="marketing/out/play/08-light.png" alt="The same home screen in the full light theme"/></a>
+      <br/><b>Light or dark</b><br/>
+      <sub>The whole launcher in a full light theme, or quiet dark.</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center"><sub>The app UI above is rebuilt in HTML from the same design tokens, not screenshotted — the <a href="https://foyerlauncher.com">live demo</a> runs it for real.</sub></p>
+
+### And the parts a screenshot can't show
+
 - **Bring your own model** — Foyer ships no model weights. Paste a direct
   link to any MediaPipe `.task` model (one-tap suggestions included for
   Qwen 2.5 and Gemma 3) and it downloads, self-tests, and runs locally.
+- **An assistant that converses** — multi-turn follow-ups, disambiguation
+  ("did you mean…?"), and app inventory answers straight from the local
+  index.
 - **Mindful usage** — screen time and unlock counts under the clock, per-app
   daily limits with a conscious 5-minute bypass, mark-as-distracting,
   focus mode with a countdown, and a usage summary screen.
-- **Arranged your way** — long-press to move and resize the clock and
-  favourites on a grid (Pixel-style edit mode, three densities); add a
-  wallpaper from your photos — picked privately, no storage permission —
-  and optionally let Foyer theme itself from that photo's own colours.
-- **Stays out of your way** — app hiding, user-taught aliases, work/private
-  profile support, gestures (swipe, double-tap), curated
-  background tones, digital or analogue clock, backup/restore to a JSON
-  file you own.
-
-<p align="center">
-  <img src="marketing/out/play/01-home.png" width="12%" alt="Home screen: a thin clock, today's screen time, and a plain-text list of favourite apps"/>
-  <img src="marketing/out/play/02-say.png" width="12%" alt="The assistant: you type 'turn on wifi and open spotify' and Foyer runs both steps"/>
-  <img src="marketing/out/play/03-drawer.png" width="12%" alt="App drawer: text search matching 'in' with an a-to-z fast-scroll rail"/>
-  <img src="marketing/out/play/04-edit.png" width="12%" alt="Home edit mode: the clock and favourites blocks on a dotted grid with resize handles and grid-size chips"/>
-  <img src="marketing/out/play/05-wallpaper.png" width="12%" alt="Theme from wallpaper: a photo, the switch turned on, and the two colours pulled from it"/>
-  <img src="marketing/out/play/06-clocks.png" width="12%" alt="The four clock styles: digital, bold, rotating dial, and plain hands"/>
-  <img src="marketing/out/play/07-appearance.png" width="12%" alt="Appearance settings: accent swatches, three fonts, and background tones"/>
-  <img src="marketing/out/play/08-light.png" width="12%" alt="The same home screen in the full light theme"/>
-</p>
-<p align="center"><sub>The app UI above is rebuilt in HTML from the same design tokens, not screenshotted — the <a href="https://foyerlauncher.com">live demo</a> runs it for real.</sub></p>
+- **Stays out of your way** — app hiding, work/private profile support,
+  swipe and double-tap gestures, and backup/restore to a JSON file you own.
 
 ## Install
 
